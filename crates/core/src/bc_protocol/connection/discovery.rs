@@ -1094,7 +1094,9 @@ impl Discovery {
                     channel_id,
                     msg_num: 0,
                     stream_type: 0,
-                    response_code: 0x00,
+                    // Request AES like the real login does; firmware 2611071464
+                    // (E1, Nov 2026) drops unencrypted (0x00/0xdc00) legacy logins
+                    response_code: 0xdc12,
                     class: 0x6514,
                 },
                 body: BcBody::LegacyMsg(LegacyMsg::LoginMsg {
