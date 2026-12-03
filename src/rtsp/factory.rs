@@ -245,6 +245,7 @@ pub(super) async fn make_factory(
                         std::thread::spawn(move || {
                             let mut aud_ts: u64 = 0;
                             let mut vid_ts: u64 = 0;
+                            let mut last_cam_us: Option<u32> = None;
                             let mut pools = Default::default();
 
                             log::trace!("{name}::{stream}: Sending buffered frames");
@@ -255,6 +256,7 @@ pub(super) async fn make_factory(
                                     &vid_src,
                                     &aud_src,
                                     &mut vid_ts,
+                                    &mut last_cam_us,
                                     &mut aud_ts,
                                     &stream_config,
                                 )?;
@@ -268,6 +270,7 @@ pub(super) async fn make_factory(
                                     &vid_src,
                                     &aud_src,
                                     &mut vid_ts,
+                                    &mut last_cam_us,
                                     &mut aud_ts,
                                     &stream_config,
                                 );
@@ -305,6 +308,7 @@ fn send_to_sources(
     vid_src: &Option<AppSrc>,
     aud_src: &Option<AppSrc>,
     vid_ts: &mut u64,
+    last_cam_us: &mut Option<u32>,
     aud_ts: &mut u64,
     stream_config: &StreamConfig,
 ) -> AnyResult<()> {
@@ -314,12 +318,7 @@ fn send_to_sources(
             let duration = aac.duration().expect("Could not calculate AAC duration");
             if let Some(aud_src) = aud_src.as_ref() {
                 log::debug!("Sending AAC: {:?}", Duration::from_micros(*aud_ts));
-                send_to_appsrc(
-                    aud_src,
-                    aac.data,
-                    Duration::from_micros(*aud_ts),
-                    pools,
-                )?;
+                send_to_appsrc(aud_src, aac.data, Duration::from_micros(*aud_ts), pools)?;
             }
             *aud_ts += duration as u64;
         }
@@ -329,27 +328,48 @@ fn send_to_sources(
                 .expect("Could not calculate ADPCM duration");
             if let Some(aud_src) = aud_src.as_ref() {
                 log::trace!("Sending ADPCM: {:?}", Duration::from_micros(*aud_ts));
-                send_to_appsrc(
-                    aud_src,
-                    adpcm.data,
-                    Duration::from_micros(*aud_ts),
-                    pools,
-                )?;
+                send_to_appsrc(aud_src, adpcm.data, Duration::from_micros(*aud_ts), pools)?;
             }
             *aud_ts += duration as u64;
         }
-        BcMedia::Iframe(BcMediaIframe { data, .. })
-        | BcMedia::Pframe(BcMediaPframe { data, .. }) => {
+        BcMedia::Iframe(BcMediaIframe {
+            data, microseconds, ..
+        })
+        | BcMedia::Pframe(BcMediaPframe {
+            data, microseconds, ..
+        }) => {
+            *vid_ts += video_step(*last_cam_us, microseconds, stream_config.fps);
+            *last_cam_us = Some(microseconds);
             if let Some(vid_src) = vid_src.as_ref() {
                 log::trace!("Sending VID: {:?}", Duration::from_micros(*vid_ts));
                 send_to_appsrc(vid_src, data, Duration::from_micros(*vid_ts), pools)?;
             }
-            const MICROSECONDS: u64 = 1000000;
-            *vid_ts += MICROSECONDS / stream_config.fps as u64;
         }
         _ => {}
     }
     Ok(())
+}
+
+/// Camera timestamp steps between video frames larger than this, or backwards,
+/// are treated as a discontinuity
+const MAX_FRAME_GAP_US: u64 = 1_000_000;
+
+/// The time from the previous video frame to this one, in microseconds.
+///
+/// Follows the camera's own frame clock, which tracks the actual frame rate
+/// when the camera lowers it (e.g. in low light). A discontinuity advances
+/// by one frame at the configured fps. The first frame is at zero.
+fn video_step(last_cam_us: Option<u32>, cam_us: u32, fps: u32) -> u64 {
+    let Some(last_cam_us) = last_cam_us else {
+        return 0;
+    };
+    let cam_delta = cam_us.wrapping_sub(last_cam_us) as u64;
+    if cam_delta <= MAX_FRAME_GAP_US {
+        cam_delta
+    } else {
+        const MICROSECONDS: u64 = 1000000;
+        MICROSECONDS / fps.max(1) as u64
+    }
 }
 
 fn send_to_appsrc(
@@ -960,4 +980,34 @@ fn make_queue(name: &str, buffer_size: u32) -> AnyResult<Element> {
 fn buffer_size(bitrate: u32) -> u32 {
     // 0.1 seconds (according to bitrate) or 4kb what ever is larger
     std::cmp::max(bitrate * 2 / 8u32, 4u32 * 1024u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_video_frame_is_at_zero() {
+        assert_eq!(video_step(None, 123_456, 15), 0);
+    }
+
+    #[test]
+    fn video_follows_camera_frame_interval() {
+        assert_eq!(video_step(Some(1_000_000), 1_140_000, 15), 140_000);
+    }
+
+    #[test]
+    fn video_continues_across_camera_clock_wrap() {
+        assert_eq!(video_step(Some(u32::MAX - 49_999), 50_000, 15), 100_000);
+    }
+
+    #[test]
+    fn video_backwards_camera_jump_advances_one_frame() {
+        assert_eq!(video_step(Some(5_000_000), 1_000_000, 10), 100_000);
+    }
+
+    #[test]
+    fn video_large_camera_gap_advances_one_frame() {
+        assert_eq!(video_step(Some(0), 5_000_000, 10), 100_000);
+    }
 }
