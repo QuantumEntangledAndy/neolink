@@ -387,6 +387,7 @@ uid = "ABCDEF0123456789"
 debug = false # Displays Debug XML messages from camera
 enabled = true # Enable or Disable the camera
 update_time = false # When camera connects, force the setting of the camera date/time to now. The default is false
+wake_delay = 2000 # Delay in ms after connecting, while the camera wakes up. 0 is fine for always-on cameras. The default is 2000
 print_format = "None"  # Type of format that logs are displayed in (None, Human, Xml). The default is None
 ```
 
@@ -400,6 +401,12 @@ it from the config
 if it is needed but this
 will force it regardless. (Mostly this was introduced to address a specific
 ssue a user had)
+
+- **wake_delay:** After login, neolink waits this many milliseconds twice (before
+and after checking the camera time) because some calls fail while a battery
+camera is still waking up. This adds about 4s before streaming or talk can
+start. Cameras that are always awake (wired/PoE or mains powered) can use
+`wake_delay = 0` to start about 4s sooner. The default is 2000.
 
 - **print_format:** Used for adjusting printing of some values mostly, battery
 messages
