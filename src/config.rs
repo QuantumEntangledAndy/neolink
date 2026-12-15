@@ -181,6 +181,17 @@ pub(crate) struct CameraConfig {
     pub(crate) update_time: bool,
 
     #[validate(range(
+        max = 30000,
+        message = "Invalid wake delay (it's in ms)",
+        code = "wake_delay"
+    ))]
+    /// Delay in ms applied twice after login (before and after the camera time check),
+    /// because some calls error while a battery camera is still waking up.
+    /// Always-on cameras (wired/PoE or mains powered) can set this to 0.
+    #[serde(default = "default_2000", alias = "wake_delay_ms")]
+    pub(crate) wake_delay: u64,
+
+    #[validate(range(
         min = 1,
         max = 15000,
         message = "Invalid buffer duration (it's in ms)",
