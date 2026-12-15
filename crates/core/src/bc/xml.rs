@@ -603,9 +603,12 @@ pub struct DuplexList {
 /// audioStreamModeList xml
 #[derive(PartialEq, Eq, Default, Debug, Deserialize, Serialize)]
 pub struct AudioStreamModeList {
-    /// The supported audio stream mode
+    /// The supported audio stream modes, known values `"followVideoStream"` and `"mixAudioStream"`.
+    ///
+    /// Some cameras (e.g. the D340P doorbell) list more than one mode in a single
+    /// `audioStreamModeList`, so this must be a list.
     #[serde(rename = "audioStreamMode")]
-    pub audio_stream_mode: String,
+    pub audio_stream_mode: Vec<String>,
 }
 
 /// audioConfigList xml
@@ -1963,4 +1966,78 @@ fn test_empty_floodlight_status_list() {
         } if version == "1.1" && floodlight_status_list.is_empty() => {}
         _ => panic!(),
     }
+}
+
+#[test]
+fn test_talk_ability_multiple_audio_stream_modes() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    // TalkAbility as sent by a D340P doorbell (firmware v3.0.0.6460_2605271496):
+    // two audioStreamMode entries in the same audioStreamModeList.
+    let sample = indoc!(
+        r#"<?xml version="1.0" encoding="UTF-8" ?>
+        <body>
+        <TalkAbility version="1.1">
+        <duplexList>
+        <duplex>FDX</duplex>
+        </duplexList>
+        <audioStreamModeList>
+        <audioStreamMode>followVideoStream</audioStreamMode>
+        <audioStreamMode>mixAudioStream</audioStreamMode>
+        </audioStreamModeList>
+        <audioConfigList>
+        <audioConfig>
+        <priority>0</priority>
+        <audioType>adpcm</audioType>
+        <sampleRate>16000</sampleRate>
+        <samplePrecision>16</samplePrecision>
+        <lengthPerEncoder>1024</lengthPerEncoder>
+        <soundTrack>mono</soundTrack>
+        </audioConfig>
+        </audioConfigList>
+        </TalkAbility>
+        </body>
+        "#
+    );
+    let b = BcXml::try_parse(sample.as_bytes()).unwrap();
+    let talk_ability = b.talk_ability.expect("TalkAbility should parse");
+    assert_eq!(talk_ability.audio_stream_mode_list.len(), 1);
+    assert_eq!(
+        talk_ability.audio_stream_mode_list[0].audio_stream_mode,
+        vec!["followVideoStream".to_string(), "mixAudioStream".to_string()]
+    );
+}
+
+#[test]
+fn test_talk_ability_single_audio_stream_mode() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    let sample = indoc!(
+        r#"<?xml version="1.0" encoding="UTF-8" ?>
+        <body>
+        <TalkAbility version="1.1">
+        <duplexList>
+        <duplex>FDX</duplex>
+        </duplexList>
+        <audioStreamModeList>
+        <audioStreamMode>followVideoStream</audioStreamMode>
+        </audioStreamModeList>
+        <audioConfigList>
+        <audioConfig>
+        <priority>0</priority>
+        <audioType>adpcm</audioType>
+        <sampleRate>16000</sampleRate>
+        <samplePrecision>16</samplePrecision>
+        <lengthPerEncoder>1024</lengthPerEncoder>
+        <soundTrack>mono</soundTrack>
+        </audioConfig>
+        </audioConfigList>
+        </TalkAbility>
+        </body>
+        "#
+    );
+    let b = BcXml::try_parse(sample.as_bytes()).unwrap();
+    let talk_ability = b.talk_ability.expect("TalkAbility should parse");
+    assert_eq!(
+        talk_ability.audio_stream_mode_list[0].audio_stream_mode,
+        vec!["followVideoStream".to_string()]
+    );
 }
